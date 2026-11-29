@@ -32,7 +32,7 @@ from .storage import Problem, directory, locked, read_json, safe_name, write_jso
 from .views import admin_ok, admin_stamp, payload, require_admin, share_target, storage
 
 admin = Blueprint("admin", __name__, url_prefix="/admin")
-VERSION = "3.8.0"
+VERSION = "3.9.0"
 
 
 def totp_file():
@@ -194,6 +194,13 @@ def status_token():
     """Expose the read-only monitoring token only inside an admin session."""
     require_admin()
     return jsonify(token=storage().status_token())
+
+
+@admin.post("/api/status-token/rotate")
+def rotate_status_token():
+    """Invalidate the old read-only monitoring token."""
+    require_admin()
+    return jsonify(token=storage().rotate_status_token())
 
 
 @admin.route("/api/public-url", methods=["GET", "PUT"])

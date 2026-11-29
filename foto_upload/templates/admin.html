@@ -35,7 +35,8 @@
     <div class="actions"><button type="button" id="copy-update">Befehl kopieren</button><button type="button" id="reload-diagnostics">Neu prüfen</button></div>
     <label>Home-Assistant-Status-Token<input id="status-token" type="password" readonly autocomplete="off"></label>
     <p>Dieser Schlüssel erlaubt ausschließlich das Lesen der Statuswerte. Füge ihn bei der Einrichtung der Home-Assistant-Integration ein.</p>
-    <button type="button" id="copy-status-token">Status-Token kopieren</button>
+    <div class="actions"><button type="button" id="copy-status-token">Status-Token kopieren</button><button type="button" id="rotate-status-token">Token erneuern</button></div>
+    <p id="status-token-state" role="status"></p>
   </details>
   <details class="panel" id="create"><summary>Album anlegen</summary><form id="new-album">
     <label>Albumname<input name="title" required maxlength="80"></label>

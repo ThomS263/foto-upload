@@ -103,6 +103,20 @@ class AlbumsTest(unittest.TestCase):
                 "/health", headers={"Authorization": "Bearer wrong"}
             ).json,
         )
+        rotated = manager.post("/admin/api/status-token/rotate", json={}).json["token"]
+        self.assertNotEqual(rotated, token)
+        self.assertNotIn(
+            "files",
+            self.app.test_client().get(
+                "/health", headers={"Authorization": f"Bearer {token}"}
+            ).json,
+        )
+        self.assertIn(
+            "files",
+            self.app.test_client().get(
+                "/health", headers={"Authorization": f"Bearer {rotated}"}
+            ).json,
+        )
         manager.put("/admin/api/events/sommer", json={"subtitle": "Geändert"})
         audit = manager.get("/admin/api/audit").json
         self.assertTrue(audit["integrity"])

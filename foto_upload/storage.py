@@ -220,6 +220,15 @@ class Store:
         """Return the read-only monitoring token stored in the data directory."""
         return self.status_token_file.read_text(encoding="utf-8").strip()
 
+    def rotate_status_token(self):
+        """Replace the monitoring token atomically and return the new value."""
+        with self.transaction():
+            token = secrets.token_urlsafe(32)
+            atomic_text(self.status_token_file, token + "\n")
+            os.chmod(self.status_token_file, 0o600)
+        self.audit("status_token.rotated")
+        return token
+
     def set_public_url(self, value):
         with self.transaction():
             if value:

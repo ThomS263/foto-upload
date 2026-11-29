@@ -191,6 +191,14 @@ byId("copy-status-token").onclick = async () => {
   try { await navigator.clipboard.writeText(field.value); byId("security-status").textContent = "Status-Token kopiert."; }
   catch { field.type = "text"; field.select(); byId("security-status").textContent = "Status-Token markiert – bitte kopieren."; }
 };
+byId("rotate-status-token").onclick = async () => {
+  if (!confirm("Alten Status-Token wirklich ungültig machen? Home Assistant muss danach neu angemeldet werden.")) return;
+  try {
+    const data = await request("/admin/api/status-token/rotate", "POST", {});
+    byId("status-token").value = data.token;
+    byId("status-token-state").textContent = "✓ Neuer Token erstellt. Bitte in Home Assistant aktualisieren.";
+  } catch (error) { byId("status-token-state").textContent = error.message; }
+};
 diagnostics().catch(error => { byId("security-status").textContent = error.message; });
 const publicUrl = byId("public-url");
 json("/admin/api/public-url").then(data => {
