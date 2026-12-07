@@ -67,7 +67,7 @@ def create_app(config=None):
     app.secret_key = store.secret
     app.session_interface = SessionCookies()
 
-    from .admin import admin, automatic_backup
+    from .admin import admin, automatic_backup, run_maintenance
     from .media import media, prune_uploads
     from .views import pages
 
@@ -82,6 +82,7 @@ def create_app(config=None):
             while True:
                 try:
                     automatic_backup(app)
+                    run_maintenance(store)
                 except Exception:
                     app.logger.exception("Automatische Sicherung fehlgeschlagen")
                 time.sleep(60)
@@ -108,6 +109,8 @@ def create_app(config=None):
                 raise Problem("Die Sicherheitsprüfung ist abgelaufen. Bitte die Seite neu laden.", 403)
         if request.endpoint == "media.upload_chunk":
             request.max_content_length = 10 * 1024**2
+        elif request.endpoint == "admin.backup_preview":
+            request.max_content_length = app.config["MAX_FILE_BYTES"] + 64 * 1024**2
         elif request.endpoint != "media.upload":
             request.max_content_length = 512 * 1024
 

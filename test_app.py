@@ -542,6 +542,49 @@ class AlbumsTest(unittest.TestCase):
             self.assertIsNone(archive.testzip())
             self.assertIn(".events.json", archive.namelist())
 
+    def test_encrypted_backup_and_checked_preview(self):
+        self.admin()
+        password = "sehr-sicheres-backup-passwort"
+        response = self.client.post("/admin/backup/encrypted", data={"password": password})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data.startswith(b"PK"))
+        preview = self.client.post(
+            "/admin/api/backup/preview",
+            data={"password": password, "backup": (io.BytesIO(response.data), "backup.zip")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(preview.status_code, 200)
+        self.assertTrue(preview.json["preview"]["encrypted"])
+        self.assertIn("ferien", preview.json["preview"]["albums"])
+        wrong = self.client.post(
+            "/admin/api/backup/preview",
+            data={"password": "falsches-passwort", "backup": (io.BytesIO(response.data), "backup.zip")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(wrong.status_code, 400)
+
+    def test_configurable_trash_and_pending_retention(self):
+        self.admin()
+        folder = self.root / "uploads/ferien"
+        trash = folder / ".trash/alt.jpg"
+        trash.parent.mkdir(exist_ok=True)
+        trash.write_bytes(jpeg())
+        job = folder / ".pending" / ("a" * 32)
+        job.mkdir()
+        (job / "state.json").write_text("{}")
+        old = time.time() - 3 * 86400
+        os.utime(trash, (old, old))
+        os.utime(job, (old, old))
+        response = self.client.put(
+            "/admin/api/maintenance", json={"trash_days": 2, "pending_hours": 24}
+        )
+        self.assertEqual(response.status_code, 200)
+        cleaned = self.client.post("/admin/api/maintenance").json["result"]
+        self.assertEqual(cleaned["trash"], 1)
+        self.assertEqual(cleaned["pending"], 1)
+        self.assertFalse(trash.exists())
+        self.assertFalse(job.exists())
+
     def test_stale_partial_expiry(self):
         self.enter()
         self.chunk("f" * 32, 0, jpeg()[:16])

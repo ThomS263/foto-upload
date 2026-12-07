@@ -51,6 +51,21 @@
     <p>Die Sicherung enthält Originale, Vorschauen, Gastnamen und Albumzugänge.</p>
     <div class="actions"><a class="button" href="{{ url_for('admin.backup') }}">Backup herunterladen</a>
     <button id="cleanup">Verwaiste Vorschauen entfernen</button></div><p id="cleanup-result" role="status"></p>
+    <form method="post" action="{{ url_for('admin.encrypted_backup') }}" class="stacked-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Passwort für verschlüsselte Sicherung<input name="password" type="password" minlength="12" maxlength="256" required autocomplete="new-password"></label>
+      <button type="submit">AES-Sicherung herunterladen</button>
+    </form>
+    <form id="backup-preview" class="stacked-form">
+      <label>Sicherung vor Wiederherstellung prüfen<input name="backup" type="file" accept=".zip,application/zip" required></label>
+      <label>Backup-Passwort <small>(bei unverschlüsselten Sicherungen leer lassen)</small><input name="password" type="password" maxlength="256" autocomplete="off"></label>
+      <button type="submit">Wiederherstellungsvorschau prüfen</button><p role="status" aria-live="polite"></p>
+    </form>
+    <form id="maintenance-settings" class="stacked-form">
+      <label>Papierkorb aufbewahren (Tage, 0 = unbegrenzt)<input name="trash_days" type="number" min="0" max="3650" required></label>
+      <label>Abgebrochene Uploads aufbewahren (Stunden, 0 = unbegrenzt)<input name="pending_hours" type="number" min="0" max="8760" required></label>
+      <div class="actions"><button type="submit">Aufbewahrung speichern</button><button type="button" id="maintenance-now">Jetzt bereinigen</button></div><p role="status"></p>
+    </form>
   </details>
   <details class="panel"><summary>Adminpasswort</summary>
   {% if managed_password %}<p>Das Passwort wird über die Container-Einstellungen verwaltet.</p>{% else %}

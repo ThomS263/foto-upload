@@ -3,6 +3,7 @@ import base64
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import shutil
 import struct
@@ -16,6 +17,7 @@ from urllib.request import Request, urlopen
 
 from flask import (
     Blueprint,
+    after_this_request,
     current_app,
     jsonify,
     redirect,
@@ -26,13 +28,16 @@ from flask import (
     url_for,
 )
 from werkzeug.security import check_password_hash
+import pyzipper
 
 from .media import files_in, media_file, preview, read_names, zip_chunks, zip_response
 from .storage import Problem, directory, locked, read_json, safe_name, write_json
 from .views import admin_ok, admin_stamp, payload, require_admin, share_target, storage
 
 admin = Blueprint("admin", __name__, url_prefix="/admin")
-VERSION = "3.9.0"
+VERSION = "4.0.0"
+
+MAINTENANCE_DEFAULTS = {"trash_days": 30, "pending_hours": 24}
 
 
 def totp_file():
@@ -438,6 +443,70 @@ def cleanup():
     return jsonify(ok=True, removed=removed)
 
 
+def maintenance_settings(store):
+    path = store.root / ".maintenance.json"
+    values = read_json(path) if path.exists() else {}
+    return {
+        "trash_days": int(values.get("trash_days", MAINTENANCE_DEFAULTS["trash_days"])),
+        "pending_hours": int(values.get("pending_hours", MAINTENANCE_DEFAULTS["pending_hours"])),
+    }
+
+
+def run_maintenance(store, force=False):
+    settings = maintenance_settings(store)
+    stamp = store.locks / "last-maintenance"
+    with locked(store.locks / "maintenance"):
+        if not force and stamp.exists() and stamp.stat().st_mtime > time.time() - 3600:
+            return {"trash": 0, "pending": 0, "skipped": True}
+        now = time.time()
+        removed = {"trash": 0, "pending": 0, "skipped": False}
+        for event in store.events().values():
+            folder = store.folder(event)
+            trash = folder / ".trash"
+            if settings["trash_days"] > 0 and trash.is_dir() and not trash.is_symlink():
+                cutoff = now - settings["trash_days"] * 86400
+                for path in files_in(trash):
+                    if path.stat().st_mtime < cutoff:
+                        path.unlink()
+                        removed["trash"] += 1
+                        thumb = folder / ".thumbs" / f"{path.name}.jpg"
+                        thumb.unlink(missing_ok=True)
+            pending = folder / ".pending"
+            if settings["pending_hours"] > 0 and pending.is_dir() and not pending.is_symlink():
+                cutoff = now - settings["pending_hours"] * 3600
+                for job in pending.iterdir():
+                    if (job.is_symlink() or not job.is_dir()
+                            or not re.fullmatch(r"[a-f0-9]{32}", job.name)
+                            or job.stat().st_mtime >= cutoff):
+                        continue
+                    shutil.rmtree(job)
+                    removed["pending"] += 1
+        stamp.touch()
+    if removed["trash"] or removed["pending"] or force:
+        store.audit("storage.maintenance", **removed, **settings)
+    return removed
+
+
+@admin.route("/api/maintenance", methods=["GET", "PUT", "POST"])
+def maintenance():
+    require_admin()
+    store = storage()
+    path = store.root / ".maintenance.json"
+    if request.method == "PUT":
+        data = payload()
+        try:
+            trash_days = int(data.get("trash_days"))
+            pending_hours = int(data.get("pending_hours"))
+        except (TypeError, ValueError):
+            raise Problem("Bitte gültige Aufbewahrungszeiten eingeben.") from None
+        if not 0 <= trash_days <= 3650 or not 0 <= pending_hours <= 8760:
+            raise Problem("Die Aufbewahrungszeit liegt außerhalb des erlaubten Bereichs.")
+        write_json(path, {"trash_days": trash_days, "pending_hours": pending_hours})
+        store.audit("maintenance.setting", trash_days=trash_days, pending_hours=pending_hours)
+    result = run_maintenance(store, force=True) if request.method == "POST" else None
+    return jsonify(settings=maintenance_settings(store), result=result)
+
+
 @admin.get("/api/audit")
 def audit_records():
     require_admin()
@@ -456,6 +525,7 @@ def backup_entries(store):
         store.admin_file,
         store.bootstrap,
         store.root / ".backup-settings.json",
+        store.root / ".maintenance.json",
         store.root / ".admin-totp",
         store.root / ".admin-recovery-codes",
         store.admin_generation,
@@ -482,6 +552,65 @@ def backup_entries(store):
         for p in paths
         if not p.is_symlink() and p.is_file()
     ]
+
+
+def write_backup_archive(path, entries, password, albums):
+    with pyzipper.AESZipFile(
+        path, "w", compression=zipfile.ZIP_DEFLATED, encryption=pyzipper.WZ_AES
+    ) as archive:
+        archive.setpassword(password.encode("utf-8"))
+        archive.setencryption(pyzipper.WZ_AES, nbits=256)
+        archive.writestr(
+            "backup-manifest.json",
+            json.dumps({"format": 1, "version": VERSION, "created": int(time.time()), "albums": albums}),
+        )
+        for name, source in entries:
+            archive.write(source, name)
+
+
+def inspect_backup(upload, password):
+    allowed_root_files = {
+        ".events.json", ".secret", ".admin_password_hash", ".initial-admin-password",
+        ".backup-settings.json", ".maintenance.json", ".admin-totp", ".admin-recovery-codes",
+        ".admin-session-generation", ".audit.jsonl", "backup-manifest.json",
+    }
+    try:
+        with pyzipper.AESZipFile(upload) as archive:
+            archive.setpassword(password.encode("utf-8"))
+            infos = archive.infolist()
+            if not infos or len(infos) > 100_000:
+                raise Problem("Die Sicherung enthält zu viele oder keine Dateien.")
+            total = sum(info.file_size for info in infos)
+            if total > 10 * 1024**4:
+                raise Problem("Die entpackte Sicherung ist zu groß.")
+            albums = set()
+            for info in infos:
+                name = info.filename
+                parts = Path(name).parts
+                if (info.is_dir() or Path(name).is_absolute() or ".." in parts
+                        or "\\" in name or (name not in allowed_root_files and not name.startswith("uploads/"))):
+                    raise Problem("Die Sicherung enthält einen nicht erlaubten Pfad.")
+                if name.startswith("uploads/") and len(parts) >= 2:
+                    albums.add(parts[1])
+            if archive.testzip() is not None:
+                raise Problem("Die Sicherung ist beschädigt.")
+            manifest = {}
+            if "backup-manifest.json" in archive.namelist():
+                manifest = json.loads(archive.read("backup-manifest.json").decode("utf-8"))
+                declared = manifest.get("albums", [])
+                if isinstance(declared, list):
+                    albums.update(name for name in declared if isinstance(name, str) and safe_name(name))
+            return {
+                "files": sum(not info.is_dir() for info in infos),
+                "bytes": total,
+                "albums": sorted(albums),
+                "version": manifest.get("version", "ältere Sicherung"),
+                "encrypted": any(info.flag_bits & 0x1 for info in infos),
+            }
+    except Problem:
+        raise
+    except (zipfile.BadZipFile, RuntimeError, ValueError, UnicodeError, json.JSONDecodeError):
+        raise Problem("Sicherung oder Passwort ist ungültig.") from None
 
 
 def automatic_backup(app):
@@ -569,3 +698,55 @@ def backup():
         finally:
             tmp.unlink(missing_ok=True)
     return send_file(path, mimetype="application/zip", as_attachment=True)
+
+
+@admin.post("/backup/encrypted")
+def encrypted_backup():
+    require_admin()
+    password = request.form.get("password", "")
+    if len(password) < 12 or len(password) > 256:
+        raise Problem("Das Sicherungspasswort muss 12 bis 256 Zeichen lang sein.")
+    store = storage()
+    handle = tempfile.NamedTemporaryFile(
+        dir=store.root, prefix=".encrypted-backup-", suffix=".zip", delete=False
+    )
+    path = Path(handle.name)
+    handle.close()
+    try:
+        write_backup_archive(
+            path, backup_entries(store), password,
+            sorted(event["folder"] for event in store.events().values()),
+        )
+        with pyzipper.AESZipFile(path) as archive:
+            archive.setpassword(password.encode("utf-8"))
+            if archive.testzip() is not None:
+                raise OSError("Die Sicherung konnte nicht geprüft werden.")
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+
+    @after_this_request
+    def remove_temporary(response):
+        path.unlink(missing_ok=True)
+        return response
+
+    store.audit("backup.encrypted_download")
+    filename = time.strftime("foto-upload-encrypted-%Y%m%d-%H%M%S.zip")
+    return send_file(path, mimetype="application/zip", as_attachment=True, download_name=filename)
+
+
+@admin.post("/api/backup/preview")
+def backup_preview():
+    require_admin()
+    upload = request.files.get("backup")
+    password = request.form.get("password", "")
+    if not upload or not upload.filename:
+        raise Problem("Bitte eine Sicherungsdatei auswählen.")
+    if len(password) > 256:
+        raise Problem("Das Passwort ist zu lang.")
+    result = inspect_backup(upload.stream, password)
+    storage().audit(
+        "backup.preview", files=result["files"], albums=len(result["albums"]),
+        encrypted=result["encrypted"],
+    )
+    return jsonify(ok=True, preview=result)

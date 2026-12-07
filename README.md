@@ -4,7 +4,7 @@ Foto-Upload sammelt die Fotos und Videos einer Feier oder Reise auf deinem eigen
 
 **[Live-Sandbox](https://thoms263.github.io/foto-upload/)** · **[Manuelle Installation](INSTALLATION.md)** · [Downloads für AMD64 und ARM64](https://github.com/ThomS263/foto-upload/releases/latest) · [Android-App mit APK](https://github.com/ThomS263/foto-upload-android) · [Wiki](https://github.com/ThomS263/foto-upload/wiki)
 
-**Auf CasaOS** die verlinkte YAML öffnen und den gesamten Text im **App Store → Custom Install → Import** einfügen. Im Dialog unter `PHOTO_ADMIN_PASSWORD` ein eigenes Erstpasswort setzen und **Installieren** wählen. CasaOS lädt das passende Image. [YAML für den CasaOS-Import öffnen](https://raw.githubusercontent.com/ThomS263/foto-upload/v3.9.0/Apps/FotoUpload/docker-compose.yml)
+**Auf CasaOS** die verlinkte YAML öffnen und den gesamten Text im **App Store → Custom Install → Import** einfügen. Im Dialog unter `PHOTO_ADMIN_PASSWORD` ein eigenes Erstpasswort setzen und **Installieren** wählen. CasaOS lädt das passende Image. [YAML für den CasaOS-Import öffnen](https://raw.githubusercontent.com/ThomS263/foto-upload/v4.0.0/Apps/FotoUpload/docker-compose.yml)
 
 ## Schnellstart mit Docker Compose
 
@@ -47,7 +47,8 @@ Mit `docker compose ps` lässt sich der Status prüfen. Bei einer Installation �
 - GPS-Orte werden standardmäßig nicht an Gäste ausgeliefert und können pro Album ausdrücklich freigegeben werden.
 - In der Verwaltung Alben suchen und sortieren, Speicher pro Album, neue Uploads sowie eine Sicherheits- und Funnel-Diagnose prüfen. Dateien können in den Papierkorb verschoben und dort wiederhergestellt werden.
 - Gästelinks mit Ablaufdatum anlegen und täglich eine geprüfte Sicherung auf einen zweiten eingebundenen Speicher schreiben.
-- Über die Verwaltung eine Sicherung von Originalen, Albumzugängen und Einstellungen herunterladen. Ein zweiter eingebundener Speicher kann eine Kopie erhalten.
+- AES-256-verschlüsselte Sicherungen mit eigenem Passwort herunterladen und ZIP-Dateien vor einer Wiederherstellung gefahrlos auf Integrität, Pfade, Größe und Inhalt prüfen.
+- Aufbewahrungszeiten für Papierkorbdateien und abgebrochene Uploads getrennt festlegen oder die automatische Löschung deaktivieren.
 
 Der normale QR-Code öffnet die Albumübersicht. Vorschauen, QR-Codes und die Weboberfläche liefert der eigene Server aus. [Installation, QR-Adresse, Updates und Sicherungen](INSTALLATION.md)
 

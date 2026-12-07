@@ -1,4 +1,4 @@
-import {byId, element, json} from "./client.js";
+import {byId, csrfToken, element, json} from "./client.js";
 
 let albums = [];
 let openAlbum = null;
@@ -250,6 +250,47 @@ byId("auto-backup").onchange = async event => {
   backupStatus();
 };
 backupStatus();
+
+const maintenance = byId("maintenance-settings");
+async function loadMaintenance() {
+  try {
+    const data = await json("/admin/api/maintenance");
+    maintenance.elements.trash_days.value = data.settings.trash_days;
+    maintenance.elements.pending_hours.value = data.settings.pending_hours;
+  } catch (error) { maintenance.querySelector("[role=status]").textContent = error.message; }
+}
+maintenance.onsubmit = event => {
+  event.preventDefault();
+  act(maintenance, async () => {
+    await request("/admin/api/maintenance", "PUT", {
+      trash_days: Number(maintenance.elements.trash_days.value),
+      pending_hours: Number(maintenance.elements.pending_hours.value),
+    });
+    return "Aufbewahrungszeiten gespeichert.";
+  });
+};
+byId("maintenance-now").onclick = async () => {
+  const status = maintenance.querySelector("[role=status]");
+  try {
+    const data = await request("/admin/api/maintenance", "POST", {});
+    status.textContent = `${data.result.trash} Papierkorbdateien und ${data.result.pending} abgebrochene Uploads entfernt.`;
+  } catch (error) { status.textContent = error.message; }
+};
+loadMaintenance();
+
+const previewForm = byId("backup-preview");
+previewForm.onsubmit = event => {
+  event.preventDefault();
+  act(previewForm, async () => {
+    const response = await fetch("/admin/api/backup/preview", {
+      method: "POST", headers: {"X-CSRF-Token": csrfToken()}, body: new FormData(previewForm),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Sicherung konnte nicht geprüft werden.");
+    const value = data.preview;
+    return `✓ Gültig · ${value.encrypted ? "verschlüsselt" : "unverschlüsselt"} · ${value.files} Dateien · ${value.albums.length} Alben · Version ${value.version}`;
+  });
+};
 
 const create = byId("new-album");
 let autoSlug = true;
