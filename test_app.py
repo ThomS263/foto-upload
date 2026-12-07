@@ -76,6 +76,9 @@ class AlbumsTest(unittest.TestCase):
 
     def test_login_gallery_and_separate_album(self):
         self.assertIn("Sommer", self.client.get("/").text)
+        self.assertEqual(self.client.get("/api/albums").json["albums"], [
+            {"slug": "sommer", "title": "Sommer", "allow_upload": True}
+        ])
         health = self.client.get("/health").json
         self.assertNotIn("files", health)
         self.assertTrue(self.client.get("/health?ready=1").json["ok"])

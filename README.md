@@ -1,5 +1,7 @@
 # Foto-Upload
 
+[Gemeinsame Projektübersicht](https://thoms263.github.io/) · [Android-App](https://github.com/ThomS263/foto-upload-android) · [Home Assistant](https://github.com/ThomS263/foto-upload-home-assistant)
+
 Foto-Upload sammelt die Fotos und Videos einer Feier oder Reise auf deinem eigenen Server. Gäste scannen einen QR-Code, öffnen ihr Album und laden Originale direkt vom Handy hoch. Die Oberfläche ist auf Deutsch. Die App läuft auf CasaOS und anderen Linux-Servern mit Docker.
 
 **[Live-Sandbox](https://thoms263.github.io/foto-upload/)** · **[Manuelle Installation](INSTALLATION.md)** · [Downloads für AMD64 und ARM64](https://github.com/ThomS263/foto-upload/releases/latest) · [Android-App mit APK](https://github.com/ThomS263/foto-upload-android) · [Wiki](https://github.com/ThomS263/foto-upload/wiki)

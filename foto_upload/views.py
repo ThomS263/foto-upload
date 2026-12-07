@@ -123,6 +123,17 @@ def home():
     return render_template("home.html", albums=albums, share=share_target())
 
 
+@pages.get("/api/albums")
+def public_albums():
+    """Minimal discovery endpoint for native clients; never exposes access data."""
+    albums = [
+        {"slug": slug, "title": event["title"], "allow_upload": event.get("allow_upload", True)}
+        for slug, event in storage().events().items()
+        if not event["archived"] and event.get("allow_upload", True)
+    ]
+    return jsonify(albums=albums)
+
+
 @pages.get("/event/<slug>")
 def album(slug):
     event = active(slug)
