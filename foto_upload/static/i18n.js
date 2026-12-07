@@ -23,7 +23,9 @@
     "Gäste dürfen hochladen":"Guests may upload","Gäste dürfen die Galerie sehen":"Guests may view the gallery","Gäste dürfen herunterladen":"Guests may download",
     "GPS-Orte in der Galerie anzeigen":"Show GPS locations in gallery","Gäste dürfen Favoriten markieren":"Guests may mark favorites","Gäste dürfen kommentieren":"Guests may comment",
     "Gästelink gültig bis":"Guest link valid until","Speichern":"Save","Gästelink öffnen":"Open guest link","Gäste-QR anzeigen":"Show guest QR","Dateien verwalten":"Manage files",
-    "Dateien anzeigen":"Show files","Papierkorb anzeigen":"Show trash","Archivieren":"Archive","Wiederherstellen":"Restore"
+    "Dateien anzeigen":"Show files","Papierkorb anzeigen":"Show trash","Archivieren":"Archive","Wiederherstellen":"Restore",
+    "Cloud-Sicherung":"Cloud backup","Cloud-Remote":"Cloud remote","Zielordner":"Destination folder","Täglich automatisch in die Cloud sichern":"Back up to the cloud daily",
+    "rclone-Konfiguration":"rclone configuration","rclone.conf sicher hochladen":"Upload rclone.conf securely","Einstellungen speichern":"Save settings","Verbindung testen":"Test connection","Jetzt sichern":"Back up now"
   };
   const back = Object.fromEntries(Object.entries(en).map(([de, value]) => [value, de]));
   let lang = new URLSearchParams(location.search).get("lang") || localStorage.getItem("foto-language") || "de";

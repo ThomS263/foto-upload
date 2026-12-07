@@ -6,6 +6,7 @@ import os
 import re
 import secrets
 import shutil
+import subprocess
 import struct
 import tempfile
 import time
@@ -35,9 +36,11 @@ from .storage import Problem, directory, locked, read_json, safe_name, write_jso
 from .views import admin_ok, admin_stamp, payload, require_admin, share_target, storage
 
 admin = Blueprint("admin", __name__, url_prefix="/admin")
-VERSION = "4.0.1"
+VERSION = "4.1.0"
 
 MAINTENANCE_DEFAULTS = {"trash_days": 30, "pending_hours": 24}
+CLOUD_REMOTE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,62}")
+CLOUD_PATH_RE = re.compile(r"[A-Za-z0-9_ ./-]{0,180}")
 
 
 def totp_file():
@@ -533,9 +536,7 @@ def backup_entries(store):
     ]
     for event in store.events().values():
         folder = store.folder(event)
-        paths.append(folder / ".meta.jsonl")
-        paths.append(folder / ".gallery.json")
-        paths.append(folder / ".cover.jpg")
+        paths.extend([folder / ".meta.jsonl", folder / ".gallery.json", folder / ".cover.jpg"])
         trash = folder / ".trash"
         if trash.is_dir() and not trash.is_symlink():
             paths.extend(files_in(trash))
@@ -543,8 +544,7 @@ def backup_entries(store):
             p for p in folder.iterdir() if safe_name(p.name) and p.suffix.lower() != ".zip"
         )
         paths.extend(
-            p
-            for p in (folder / ".thumbs").iterdir()
+            p for p in (folder / ".thumbs").iterdir()
             if p.suffix == ".jpg" and not p.name.startswith(".")
         )
     return [
@@ -552,6 +552,161 @@ def backup_entries(store):
         for p in paths
         if not p.is_symlink() and p.is_file()
     ]
+
+
+def cloud_paths(store):
+    return (
+        store.root / ".cloud-settings.json",
+        store.root / ".cloud-status.json",
+        store.root / ".rclone.conf",
+    )
+
+
+def cloud_settings(store):
+    settings_path, status_path, config_path = cloud_paths(store)
+    settings = read_json(settings_path) if settings_path.exists() else {}
+    status = read_json(status_path) if status_path.exists() else {}
+    return {
+        "enabled": bool(settings.get("enabled", False)),
+        "remote": str(settings.get("remote", "")),
+        "path": str(settings.get("path", "Foto-Upload")),
+        "configured": config_path.is_file(),
+        "status": status,
+    }
+
+
+def rclone(store, *arguments, timeout=90):
+    config_path = cloud_paths(store)[2]
+    if not shutil.which("rclone"):
+        raise Problem("rclone ist in diesem Container nicht installiert.", 503)
+    if not config_path.is_file():
+        raise Problem("Bitte zuerst eine rclone-Konfiguration hochladen.")
+    try:
+        return subprocess.run(
+            ["rclone", "--config", str(config_path), "--contimeout", "15s", *arguments],
+            check=True, capture_output=True, text=True, timeout=timeout,
+            env={**os.environ, "RCLONE_CONFIG_PASS": os.getenv("RCLONE_CONFIG_PASS", "")},
+        )
+    except subprocess.TimeoutExpired:
+        raise Problem("Die Cloud hat nicht rechtzeitig geantwortet.", 504) from None
+    except subprocess.CalledProcessError as error:
+        message = (error.stderr or error.stdout or "Cloud-Verbindung fehlgeschlagen.").strip()
+        raise Problem(message[-500:], 502) from None
+
+
+def validate_cloud_target(remote, path):
+    remote = str(remote or "").strip()
+    path = str(path or "").strip().strip("/")
+    if (not CLOUD_REMOTE_RE.fullmatch(remote) or not CLOUD_PATH_RE.fullmatch(path)
+            or any(part in {".", ".."} for part in Path(path).parts)):
+        raise Problem("Remote-Name oder Zielordner ist ungültig.")
+    return remote, path or "Foto-Upload"
+
+
+def run_cloud_backup(app, force=False):
+    store = app.extensions["albums"]
+    settings_path, status_path, _ = cloud_paths(store)
+    with locked(store.locks / "cloud-backup"):
+        settings = read_json(settings_path) if settings_path.exists() else {}
+        previous = read_json(status_path) if status_path.exists() else {}
+        if not settings.get("enabled") and not force:
+            return previous
+        if not force and time.time() < previous.get("attempted", 0) + 86400:
+            return previous
+        remote, target = validate_cloud_target(settings.get("remote"), settings.get("path"))
+        now = int(time.time())
+        result = {"attempted": now, "success": previous.get("success", 0), "error": ""}
+        path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=store.root, prefix=".cloud-backup-", suffix=".zip", delete=False
+            ) as output:
+                path = Path(output.name)
+                for part in zip_chunks(backup_entries(store)):
+                    output.write(part)
+                output.flush()
+                os.fsync(output.fileno())
+            with zipfile.ZipFile(path) as archive:
+                if archive.testzip() is not None:
+                    raise OSError("Die lokale Sicherung ist beschädigt.")
+            filename = time.strftime("foto-upload-%Y%m%d-%H%M%S.zip")
+            destination = f"{remote}:{target}/{filename}"
+            rclone(store, "copyto", str(path), destination, "--retries", "3", timeout=3600)
+            rclone(store, "size", destination, "--json", timeout=120)
+            result.update(success=now, filename=filename)
+            store.audit("cloud.backup", remote=remote, success=True)
+        except (Problem, OSError, zipfile.BadZipFile) as error:
+            result["error"] = str(error)
+            store.audit("cloud.backup", remote=remote, success=False)
+            if force:
+                write_json(status_path, result)
+                raise
+        finally:
+            if path:
+                path.unlink(missing_ok=True)
+        write_json(status_path, result)
+        return result
+
+
+@admin.route("/api/cloud", methods=["GET", "PUT", "POST"])
+def cloud_backup():
+    require_admin()
+    store = storage()
+    settings_path, _, _ = cloud_paths(store)
+    if request.method == "PUT":
+        data = payload()
+        enabled = data.get("enabled")
+        if not isinstance(enabled, bool):
+            raise Problem("Ungültige Einstellung.")
+        remote, path = validate_cloud_target(data.get("remote"), data.get("path"))
+        if enabled and not cloud_paths(store)[2].is_file():
+            raise Problem("Bitte zuerst eine rclone-Konfiguration hochladen.")
+        write_json(settings_path, {"enabled": enabled, "remote": remote, "path": path})
+        store.audit("cloud.setting", enabled=enabled, remote=remote)
+    elif request.method == "POST":
+        result = run_cloud_backup(current_app, force=True)
+        return jsonify(ok=True, settings=cloud_settings(store), result=result)
+    result = cloud_settings(store)
+    if result["configured"]:
+        remotes = rclone(store, "listremotes", timeout=30).stdout.splitlines()
+        result["remotes"] = [name.removesuffix(":") for name in remotes]
+    else:
+        result["remotes"] = []
+    return jsonify(result)
+
+
+@admin.post("/api/cloud/config")
+def cloud_config():
+    require_admin()
+    upload = request.files.get("config")
+    if not upload or not upload.filename:
+        raise Problem("Bitte eine rclone.conf auswählen.")
+    data = upload.read(256 * 1024 + 1)
+    if not data or len(data) > 256 * 1024 or b"[" not in data or b"type" not in data:
+        raise Problem("Die rclone-Konfiguration ist ungültig oder zu groß.")
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Problem("Die rclone-Konfiguration muss UTF-8-Text sein.") from None
+    path = cloud_paths(storage())[2]
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+        tmp = Path(output.name)
+        output.write(data)
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    remotes = rclone(storage(), "listremotes", timeout=30).stdout.splitlines()
+    storage().audit("cloud.config", remotes=len(remotes))
+    return jsonify(ok=True, remotes=[name.removesuffix(":") for name in remotes])
+
+
+@admin.post("/api/cloud/test")
+def cloud_test():
+    require_admin()
+    data = payload()
+    remote, path = validate_cloud_target(data.get("remote"), data.get("path"))
+    rclone(storage(), "lsd", f"{remote}:", "--max-depth", "1", timeout=60)
+    storage().audit("cloud.test", remote=remote)
+    return jsonify(ok=True)
 
 
 def write_backup_archive(path, entries, password, albums):

@@ -67,6 +67,20 @@
       <div class="actions"><button type="submit">Aufbewahrung speichern</button><button type="button" id="maintenance-now">Jetzt bereinigen</button></div><p role="status"></p>
     </form>
   </details>
+  <details class="panel"><summary>Cloud-Sicherung</summary>
+    <p>Sichere Backups über rclone in Google Drive, OneDrive, Dropbox, S3, Nextcloud oder andere Dienste. Für Ende-zu-Ende-Verschlüsselung verwende in rclone ein <strong>crypt</strong>-Remote.</p>
+    <form id="cloud-config" class="stacked-form">
+      <label>rclone-Konfiguration<input name="config" type="file" accept=".conf,text/plain" required></label>
+      <button type="submit">rclone.conf sicher hochladen</button><p role="status" aria-live="polite"></p>
+    </form>
+    <form id="cloud-settings" class="stacked-form">
+      <label>Cloud-Remote<select name="remote" required><option value="">Konfiguration hochladen</option></select></label>
+      <label>Zielordner<input name="path" value="Foto-Upload" maxlength="180" required></label>
+      <label class="check"><input name="enabled" type="checkbox">Täglich automatisch in die Cloud sichern</label>
+      <div class="actions"><button type="submit">Einstellungen speichern</button><button type="button" id="cloud-test">Verbindung testen</button><button type="button" id="cloud-now">Jetzt sichern</button></div>
+      <p role="status" aria-live="polite"></p>
+    </form>
+  </details>
   <details class="panel"><summary>Adminpasswort</summary>
   {% if managed_password %}<p>Das Passwort wird über die Container-Einstellungen verwaltet.</p>{% else %}
     <form id="admin-password"><label>Neues Passwort<input name="password" type="password" minlength="10" maxlength="256" required autocomplete="new-password"></label>

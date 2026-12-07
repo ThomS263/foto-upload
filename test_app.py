@@ -5,6 +5,7 @@ import tempfile
 import time
 import unittest
 import zipfile
+from unittest import mock
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -587,6 +588,54 @@ class AlbumsTest(unittest.TestCase):
         self.assertEqual(cleaned["pending"], 1)
         self.assertFalse(trash.exists())
         self.assertFalse(job.exists())
+
+    @mock.patch("foto_upload.admin.shutil.which", return_value="/usr/bin/rclone")
+    @mock.patch("foto_upload.admin.subprocess.run")
+    def test_rclone_cloud_configuration_test_and_backup(self, run, _which):
+        from foto_upload.admin import run_cloud_backup
+
+        run.return_value = mock.Mock(stdout="drive:\nsecure:\n", stderr="")
+        self.admin()
+        config = b"[drive]\ntype = drive\ntoken = hidden\n"
+        uploaded = self.client.post(
+            "/admin/api/cloud/config",
+            data={"config": (io.BytesIO(config), "rclone.conf")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(uploaded.status_code, 200)
+        self.assertEqual(uploaded.json["remotes"], ["drive", "secure"])
+        saved = self.client.put(
+            "/admin/api/cloud",
+            json={"enabled": True, "remote": "drive", "path": "Foto-Upload/Familie"},
+        )
+        self.assertEqual(saved.status_code, 200)
+        self.assertTrue(saved.json["enabled"])
+        self.assertEqual(
+            self.client.post(
+                "/admin/api/cloud/test", json={"remote": "drive", "path": "Foto-Upload"}
+            ).status_code,
+            200,
+        )
+        result = run_cloud_backup(self.app, force=True)
+        self.assertTrue(result["success"])
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertTrue(any("copyto" in command for command in commands))
+        self.assertFalse(list(self.root.glob(".cloud-backup-*.zip")))
+
+    def test_cloud_rejects_unsafe_target_and_invalid_config(self):
+        self.admin()
+        self.assertEqual(
+            self.client.put(
+                "/admin/api/cloud", json={"enabled": False, "remote": "x:bad", "path": "../x"}
+            ).status_code,
+            400,
+        )
+        response = self.client.post(
+            "/admin/api/cloud/config",
+            data={"config": (io.BytesIO(b"not a config"), "rclone.conf")},
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 400)
 
     def test_stale_partial_expiry(self):
         self.enter()

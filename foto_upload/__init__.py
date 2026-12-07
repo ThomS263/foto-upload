@@ -67,7 +67,7 @@ def create_app(config=None):
     app.secret_key = store.secret
     app.session_interface = SessionCookies()
 
-    from .admin import admin, automatic_backup, run_maintenance
+    from .admin import admin, automatic_backup, run_cloud_backup, run_maintenance
     from .media import media, prune_uploads
     from .views import pages
 
@@ -82,6 +82,7 @@ def create_app(config=None):
             while True:
                 try:
                     automatic_backup(app)
+                    run_cloud_backup(app)
                     run_maintenance(store)
                 except Exception:
                     app.logger.exception("Automatische Sicherung fehlgeschlagen")

@@ -6,7 +6,7 @@ Foto-Upload sammelt die Fotos und Videos einer Feier oder Reise auf deinem eigen
 
 **[Live-Sandbox](https://thoms263.github.io/foto-upload/)** · **[Manuelle Installation](INSTALLATION.md)** · [Downloads für AMD64 und ARM64](https://github.com/ThomS263/foto-upload/releases/latest) · [Android-App mit APK](https://github.com/ThomS263/foto-upload-android) · [Wiki](https://github.com/ThomS263/foto-upload/wiki)
 
-**Auf CasaOS** die verlinkte YAML öffnen und den gesamten Text im **App Store → Custom Install → Import** einfügen. Im Dialog unter `PHOTO_ADMIN_PASSWORD` ein eigenes Erstpasswort setzen und **Installieren** wählen. CasaOS lädt das passende Image. [YAML für den CasaOS-Import öffnen](https://raw.githubusercontent.com/ThomS263/foto-upload/v4.0.1/Apps/FotoUpload/docker-compose.yml)
+**Auf CasaOS** die verlinkte YAML öffnen und den gesamten Text im **App Store → Custom Install → Import** einfügen. Im Dialog unter `PHOTO_ADMIN_PASSWORD` ein eigenes Erstpasswort setzen und **Installieren** wählen. CasaOS lädt das passende Image. [YAML für den CasaOS-Import öffnen](https://raw.githubusercontent.com/ThomS263/foto-upload/v4.1.0/Apps/FotoUpload/docker-compose.yml)
 
 ## Schnellstart mit Docker Compose
 
@@ -51,6 +51,7 @@ Mit `docker compose ps` lässt sich der Status prüfen. Bei einer Installation �
 - Gästelinks mit Ablaufdatum anlegen und täglich eine geprüfte Sicherung auf einen zweiten eingebundenen Speicher schreiben.
 - AES-256-verschlüsselte Sicherungen mit eigenem Passwort herunterladen und ZIP-Dateien vor einer Wiederherstellung gefahrlos auf Integrität, Pfade, Größe und Inhalt prüfen.
 - Aufbewahrungszeiten für Papierkorbdateien und abgebrochene Uploads getrennt festlegen oder die automatische Löschung deaktivieren.
+- Backups über rclone automatisch oder manuell zu Google Drive, OneDrive, Dropbox, S3, Nextcloud und vielen weiteren Diensten übertragen. Die Zugangsdaten bleiben in einer geschützten `rclone.conf`; für Ende-zu-Ende-Verschlüsselung wird ein rclone-`crypt`-Remote unterstützt.
 
 Der normale QR-Code öffnet die Albumübersicht. Vorschauen, QR-Codes und die Weboberfläche liefert der eigene Server aus. [Installation, QR-Adresse, Updates und Sicherungen](INSTALLATION.md)
 

@@ -121,3 +121,16 @@ Einfacher ist die Einstellung direkt in Foto-Upload: **Verwaltung → Öffentlic
 - **Aufbewahrung.** Papierkorb und abgebrochene Uploads werden standardmäßig 30 Tage beziehungsweise 24 Stunden aufbewahrt. Beide Werte sind in der Verwaltung konfigurierbar; `0` deaktiviert die automatische Löschung.
 - **Zweite Kopie.** Einen zweiten Datenträger als weiteres Volume, beispielsweise unter `/backup`, einbinden und `PHOTO_BACKUP_DIR=/backup` im Container setzen. Bei jedem Backup-Download entsteht dort eine zusätzliche ZIP-Datei. Unter „Sicherung & Pflege“ kann zusätzlich eine tägliche automatische Sicherung aktiviert werden. Die Verwaltung zeigt den letzten Erfolg und Fehler. Solange die App läuft, prüft sie jede Minute, ob eine Sicherung fällig ist.
 - **Speicherplatz.** Ein Original darf bis zu 2 GiB groß sein. Die App lässt beim Hochladen mindestens 1 GB Speicher frei. Nach einem Verbindungsabbruch auf demselben Gerät im selben Browser dieselbe Datei innerhalb von 24 Stunden erneut auswählen, um einen großen Upload fortzusetzen.
+
+### Cloud-Sicherung mit Google Drive, OneDrive oder S3
+
+Foto-Upload verwendet dafür `rclone`; das Container-Image enthält es bereits. Die Anmeldung beim Cloudanbieter erfolgt bewusst außerhalb der Weboberfläche, damit Foto-Upload niemals dein Google- oder Microsoft-Passwort erhält.
+
+1. Installiere [rclone](https://rclone.org/install/) auf einem Computer und führe `rclone config` aus.
+2. Lege beispielsweise ein Remote namens `onedrive`, `gdrive` oder `s3` an und schließe die Anmeldung im Browser ab.
+3. Optional, aber für private Fotos empfohlen: Lege zusätzlich ein rclone-`crypt`-Remote über diesem Cloud-Remote an.
+4. Ermittle mit `rclone config file` den Speicherort von `rclone.conf`.
+5. Öffne **Verwaltung → Cloud-Sicherung**, lade die Datei hoch, wähle das Remote und teste die Verbindung.
+6. Aktiviere die tägliche Sicherung oder starte sie einmalig mit **Jetzt sichern**.
+
+Die Datei wird unter `/data/.rclone.conf` mit restriktiven Dateirechten gespeichert. Sie wird weder in normale noch in Cloud-Backups aufgenommen und über keine Statusschnittstelle ausgegeben. Ein optionales rclone-Konfigurationskennwort kann dem Container als `RCLONE_CONFIG_PASS` übergeben werden. Cloud-Sicherungen sind zusätzliche Kopien und ersetzen keine zweite lokale Sicherung. Prüfe regelmäßig den Erfolgszeitpunkt im Adminbereich.

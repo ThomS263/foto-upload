@@ -29,6 +29,7 @@ services:
       PHOTO_ADMIN_PASSWORD: ${PHOTO_ADMIN_PASSWORD:-}
       PHOTO_ADMIN_PASSWORD_HASH: ${PHOTO_ADMIN_PASSWORD_HASH:-}
       PHOTO_BACKUP_DIR: ${PHOTO_BACKUP_DIR:-}
+      RCLONE_CONFIG_PASS: ${RCLONE_CONFIG_PASS:-}
 x-casaos:
   main: foto-upload
   port_map: "${PHOTO_PORT:-8080}"
@@ -37,4 +38,4 @@ x-casaos:
   title:
     en_US: Foto-Upload
     de_DE: Foto-Upload
-  icon: https://raw.githubusercontent.com/ThomS263/foto-upload/v4.0.1/Apps/FotoUpload/icon.png
+  icon: https://raw.githubusercontent.com/ThomS263/foto-upload/v4.1.0/Apps/FotoUpload/icon.png

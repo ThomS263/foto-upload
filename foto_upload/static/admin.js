@@ -278,6 +278,61 @@ byId("maintenance-now").onclick = async () => {
 };
 loadMaintenance();
 
+const cloud = byId("cloud-settings");
+const cloudConfig = byId("cloud-config");
+function showCloudRemotes(remotes, selected="") {
+  cloud.elements.remote.innerHTML = "";
+  for (const remote of remotes) {
+    const option = document.createElement("option");
+    option.value = remote; option.textContent = remote;
+    option.selected = remote === selected;
+    cloud.elements.remote.append(option);
+  }
+  if (!remotes.length) cloud.elements.remote.append(new Option("Konfiguration hochladen", ""));
+}
+async function loadCloud() {
+  const status = cloud.querySelector("[role=status]");
+  try {
+    const data = await json("/admin/api/cloud");
+    showCloudRemotes(data.remotes, data.remote);
+    cloud.elements.path.value = data.path || "Foto-Upload";
+    cloud.elements.enabled.checked = data.enabled;
+    const state = data.status || {};
+    status.textContent = state.success ? "Letzte Cloud-Sicherung: " + new Date(state.success * 1000).toLocaleString() + (state.filename ? " · " + state.filename : "") : data.configured ? "Noch keine Cloud-Sicherung." : "Noch keine rclone-Konfiguration vorhanden.";
+    if (state.error) status.textContent += " · Fehler: " + state.error;
+  } catch (error) { status.textContent = error.message; }
+}
+cloudConfig.onsubmit = event => {
+  event.preventDefault();
+  act(cloudConfig, async () => {
+    const response = await fetch("/admin/api/cloud/config", {method:"POST", headers:{"X-CSRF-Token":csrfToken()}, body:new FormData(cloudConfig)});
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Konfiguration konnte nicht gespeichert werden.");
+    showCloudRemotes(data.remotes);
+    cloudConfig.reset();
+    return data.remotes.length + " Cloud-Remote(s) erkannt.";
+  });
+};
+cloud.onsubmit = event => {
+  event.preventDefault();
+  act(cloud, async () => {
+    await request("/admin/api/cloud", "PUT", {enabled:cloud.elements.enabled.checked, remote:cloud.elements.remote.value, path:cloud.elements.path.value});
+    return "Cloud-Einstellungen gespeichert.";
+  });
+};
+byId("cloud-test").onclick = async () => {
+  const status = cloud.querySelector("[role=status]");
+  try { await request("/admin/api/cloud/test", "POST", {remote:cloud.elements.remote.value, path:cloud.elements.path.value}); status.textContent = "✓ Cloud-Verbindung funktioniert."; }
+  catch (error) { status.textContent = error.message; }
+};
+byId("cloud-now").onclick = async () => {
+  const status = cloud.querySelector("[role=status]");
+  status.textContent = "Cloud-Sicherung läuft …";
+  try { await request("/admin/api/cloud", "PUT", {enabled:cloud.elements.enabled.checked, remote:cloud.elements.remote.value, path:cloud.elements.path.value}); await request("/admin/api/cloud", "POST", {}); await loadCloud(); }
+  catch (error) { status.textContent = error.message; }
+};
+loadCloud();
+
 const previewForm = byId("backup-preview");
 previewForm.onsubmit = event => {
   event.preventDefault();
