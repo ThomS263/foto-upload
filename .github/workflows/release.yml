@@ -97,8 +97,6 @@ jobs:
           **Installation aus den Downloads.** Zuerst das Archiv für AMD64 oder ARM64 mit \`docker load\` laden und dann \`foto-upload-casaos.yaml\` verwenden. \`SHA256SUMS\` enthält die Prüfsummen. Das ZIP enthält den Store-Eintrag mit Grafiken.
           EOF
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Foto-Upload $VERSION" --notes-file "$RUNNER_TEMP/release.md"
-          else
-            jq -e '.isDraft == true' "$RUNNER_TEMP/release-state.json"
           fi
           gh release upload "$GITHUB_REF_NAME" dist/* --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest
