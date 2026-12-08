@@ -133,4 +133,8 @@ Foto-Upload verwendet dafür `rclone`; das Container-Image enthält es bereits. 
 5. Öffne **Verwaltung → Cloud-Sicherung**, lade die Datei hoch, wähle das Remote und teste die Verbindung.
 6. Aktiviere die tägliche Sicherung oder starte sie einmalig mit **Jetzt sichern**.
 
+Die Verwaltung erkennt, ob das gewählte Ziel ein rclone-`crypt`-Remote ist. Dort lassen sich außerdem die Aufbewahrungswerte für tägliche, wöchentliche und monatliche Stände festlegen. Unter **Cloud-Sicherungen** kann ein vorhandenes Backup zuerst vollständig geprüft und anschließend mit dem Bestätigungswort `WIEDERHERSTELLEN` eingespielt werden. Vor dem Einspielen entsteht automatisch eine lokale Rückrollsicherung; aktuelle Admin-, Sitzungs- und Cloud-Zugangsdaten werden nicht überschrieben.
+
+Unter **Benachrichtigungen** können ein allgemeiner Webhook (auch eine Home-Assistant-Automation) und/oder SMTP eingerichtet werden. Foto-Upload meldet fehlgeschlagene Cloud-Sicherungen, knappen Speicher und eine einstellbare Anzahl neuer Uploads. Mit **Test senden** sollte die Konfiguration nach jeder Änderung geprüft werden.
+
 Die Datei wird unter `/data/.rclone.conf` mit restriktiven Dateirechten gespeichert. Sie wird weder in normale noch in Cloud-Backups aufgenommen und über keine Statusschnittstelle ausgegeben. Ein optionales rclone-Konfigurationskennwort kann dem Container als `RCLONE_CONFIG_PASS` übergeben werden. Cloud-Sicherungen sind zusätzliche Kopien und ersetzen keine zweite lokale Sicherung. Prüfe regelmäßig den Erfolgszeitpunkt im Adminbereich.

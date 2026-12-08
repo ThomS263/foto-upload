@@ -1,23 +1,28 @@
-import json
 import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
 import shutil
-import subprocess
+import smtplib
 import struct
+import subprocess
 import tempfile
+import threading
 import time
 import zipfile
+from email.message import EmailMessage
 from pathlib import Path
 from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+import pyzipper
 from flask import (
     Blueprint,
+    Response,
     after_this_request,
     current_app,
     jsonify,
@@ -26,21 +31,22 @@ from flask import (
     request,
     send_file,
     session,
+    stream_with_context,
     url_for,
 )
 from werkzeug.security import check_password_hash
-import pyzipper
 
 from .media import files_in, media_file, preview, read_names, zip_chunks, zip_response
 from .storage import Problem, directory, locked, read_json, safe_name, write_json
 from .views import admin_ok, admin_stamp, payload, require_admin, share_target, storage
 
 admin = Blueprint("admin", __name__, url_prefix="/admin")
-VERSION = "4.1.0"
+VERSION = "4.2.0"
 
 MAINTENANCE_DEFAULTS = {"trash_days": 30, "pending_hours": 24}
 CLOUD_REMOTE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,62}")
 CLOUD_PATH_RE = re.compile(r"[A-Za-z0-9_ ./-]{0,180}")
+CLOUD_BACKUP_RE = re.compile(r"foto-upload-(\d{8})-(\d{6})\.zip")
 
 
 def totp_file():
@@ -310,6 +316,74 @@ def album_files(slug):
     return jsonify(files=files)
 
 
+@admin.get("/api/events/<slug>/duplicates")
+def album_duplicates(slug):
+    require_admin()
+    event = storage().events().get(slug)
+    if not event:
+        raise Problem("Album nicht gefunden.", 404)
+    folder = storage().folder(event)
+    groups = {}
+    for path in files_in(folder):
+        digest = hashlib.sha256()
+        with path.open("rb") as source:
+            while chunk := source.read(1024**2):
+                digest.update(chunk)
+        groups.setdefault((path.stat().st_size, digest.hexdigest()), []).append(path.name)
+    duplicates = [
+        {"size": size, "files": sorted(names)}
+        for (size, _digest), names in groups.items() if len(names) > 1
+    ]
+    duplicates.sort(key=lambda row: (-row["size"], row["files"]))
+    storage().audit("album.duplicates_checked", album=slug, groups=len(duplicates))
+    return jsonify(groups=duplicates, files=sum(len(row["files"]) for row in duplicates))
+
+
+@admin.get("/api/events/<slug>/export")
+def album_export(slug):
+    require_admin()
+    store = storage()
+    event = store.events().get(slug)
+    if not event:
+        raise Problem("Album nicht gefunden.", 404)
+    folder = store.folder(event)
+    with tempfile.NamedTemporaryFile(
+        mode="w", dir=store.root, prefix=".album-export-", suffix=".json",
+        encoding="utf-8", delete=False,
+    ) as handle:
+        info = Path(handle.name)
+        json.dump({"version": VERSION, "slug": slug, "album": {
+            key: value for key, value in event.items() if key != "password_hash"
+        }}, handle, ensure_ascii=False, indent=2)
+    entries = [("album.json", info)]
+    for name, archive_name in (
+        (".meta.jsonl", "metadata.jsonl"),
+        (".gallery.json", "gallery.json"),
+        (".cover.jpg", "cover.jpg"),
+    ):
+        path = folder / name
+        if path.is_file() and not path.is_symlink():
+            entries.append((archive_name, path))
+    entries.extend(("originals/" + path.name, path) for path in files_in(folder))
+    entries.extend(
+        ("thumbnails/" + path.name, path) for path in (folder / ".thumbs").iterdir()
+        if path.is_file() and not path.is_symlink() and path.suffix == ".jpg"
+    )
+
+    def generate():
+        try:
+            yield from zip_chunks(entries)
+        finally:
+            info.unlink(missing_ok=True)
+
+    store.audit("album.export", album=slug, files=len(entries))
+    return Response(
+        stream_with_context(generate()), mimetype="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="foto-upload-{slug}.zip"',
+                 "X-Accel-Buffering": "no"},
+    )
+
+
 @admin.delete("/api/events/<slug>/files/<path:filename>")
 def delete_file(slug, filename):
     require_admin()
@@ -562,6 +636,106 @@ def cloud_paths(store):
     )
 
 
+def notification_paths(store):
+    return store.root / ".notification-settings.json", store.root / ".notification-status.json"
+
+
+def notification_settings(store, public=False):
+    path, _ = notification_paths(store)
+    values = read_json(path) if path.exists() else {}
+    result = {
+        "enabled": bool(values.get("enabled", False)),
+        "webhook_url": str(values.get("webhook_url", "")),
+        "email_to": str(values.get("email_to", "")),
+        "smtp_host": str(values.get("smtp_host", "")),
+        "smtp_port": int(values.get("smtp_port", 587)),
+        "smtp_user": str(values.get("smtp_user", "")),
+        "smtp_tls": bool(values.get("smtp_tls", True)),
+        "upload_batch": int(values.get("upload_batch", 10)),
+    }
+    if not public:
+        result["smtp_password"] = str(values.get("smtp_password", ""))
+    else:
+        result["smtp_password_set"] = bool(values.get("smtp_password"))
+    return result
+
+
+def deliver_notification(store, title, message):
+    settings = notification_settings(store)
+    if not settings["enabled"]:
+        return {"sent": False, "error": "Benachrichtigungen sind deaktiviert."}
+    errors = []
+    delivered = 0
+    webhook = settings["webhook_url"]
+    if webhook:
+        try:
+            data = json.dumps({"title": title, "message": message, "source": "Foto-Upload"}).encode()
+            with urlopen(Request(webhook, data=data, headers={"Content-Type": "application/json"}), timeout=8):
+                delivered += 1
+        except (OSError, URLError) as error:
+            errors.append("Webhook: " + str(error))
+    if settings["email_to"] and settings["smtp_host"]:
+        try:
+            mail = EmailMessage()
+            mail["Subject"] = title
+            mail["From"] = settings["smtp_user"] or "foto-upload@localhost"
+            mail["To"] = settings["email_to"]
+            mail.set_content(message)
+            with smtplib.SMTP(settings["smtp_host"], settings["smtp_port"], timeout=10) as smtp:
+                if settings["smtp_tls"]:
+                    smtp.starttls()
+                if settings["smtp_user"]:
+                    smtp.login(settings["smtp_user"], settings["smtp_password"])
+                smtp.send_message(mail)
+            delivered += 1
+        except (OSError, smtplib.SMTPException) as error:
+            errors.append("E-Mail: " + str(error))
+    result = {"sent": delivered > 0, "delivered": delivered, "error": " · ".join(errors), "time": int(time.time())}
+    status_path = notification_paths(store)[1]
+    with locked(store.locks / "notifications"):
+        status = read_json(status_path) if status_path.exists() else {}
+        status.update(result)
+        write_json(status_path, status)
+    return result
+
+
+def send_notification(store, title, message):
+    threading.Thread(
+        target=deliver_notification, args=(store, title, message), daemon=True,
+        name="foto-upload-notification",
+    ).start()
+
+
+def record_upload_notification(store, album):
+    settings = notification_settings(store)
+    if not settings["enabled"]:
+        return
+    _, status_path = notification_paths(store)
+    with locked(store.locks / "notifications"):
+        status = read_json(status_path) if status_path.exists() else {}
+        pending = int(status.get("pending_uploads", 0)) + 1
+        status["pending_uploads"] = pending
+        write_json(status_path, status)
+        if pending >= settings["upload_batch"]:
+            status["pending_uploads"] = 0
+            write_json(status_path, status)
+            send_notification(store, "Neue Fotos", f"{pending} neue Dateien wurden zuletzt hochgeladen. Letztes Album: {album}.")
+
+
+def check_admin_notifications(app):
+    store = app.extensions["albums"]
+    settings = notification_settings(store)
+    if not settings["enabled"]:
+        return
+    free = shutil.disk_usage(store.root).free
+    _, status_path = notification_paths(store)
+    status = read_json(status_path) if status_path.exists() else {}
+    if free < max(app.config["MIN_FREE_BYTES"] * 2, 2 * 1024**3) and time.time() > status.get("low_storage", 0) + 86400:
+        status["low_storage"] = int(time.time())
+        write_json(status_path, status)
+        send_notification(store, "Speicher wird knapp", f"Foto-Upload hat nur noch {free / 1024**3:.1f} GiB freien Speicher.")
+
+
 def cloud_settings(store):
     settings_path, status_path, config_path = cloud_paths(store)
     settings = read_json(settings_path) if settings_path.exists() else {}
@@ -570,6 +744,9 @@ def cloud_settings(store):
         "enabled": bool(settings.get("enabled", False)),
         "remote": str(settings.get("remote", "")),
         "path": str(settings.get("path", "Foto-Upload")),
+        "keep_daily": int(settings.get("keep_daily", 14)),
+        "keep_weekly": int(settings.get("keep_weekly", 8)),
+        "keep_monthly": int(settings.get("keep_monthly", 12)),
         "configured": config_path.is_file(),
         "status": status,
     }
@@ -603,6 +780,67 @@ def validate_cloud_target(remote, path):
     return remote, path or "Foto-Upload"
 
 
+def cloud_remote_type(store, remote):
+    try:
+        config = json.loads(rclone(store, "config", "dump", timeout=30).stdout or "{}")
+        return str(config.get(remote, {}).get("type", ""))
+    except (Problem, ValueError, TypeError):
+        return ""
+
+
+def cloud_backup_list(store, remote, target):
+    result = rclone(
+        store, "lsjson", f"{remote}:{target}", "--files-only", "--max-depth", "1",
+        "--include", "foto-upload-*.zip", timeout=120,
+    )
+    try:
+        rows = json.loads(result.stdout or "[]")
+    except json.JSONDecodeError:
+        raise Problem("Die Cloud-Dateiliste konnte nicht gelesen werden.", 502) from None
+    backups = []
+    for row in rows:
+        name = str(row.get("Name", ""))
+        if CLOUD_BACKUP_RE.fullmatch(name):
+            backups.append({"name": name, "size": int(row.get("Size", 0)), "time": row.get("ModTime", "")})
+    return sorted(backups, key=lambda row: row["name"], reverse=True)
+
+
+def retention_names(backups, daily, weekly, monthly):
+    parsed = []
+    for row in backups:
+        match = CLOUD_BACKUP_RE.fullmatch(row["name"])
+        if match:
+            parsed.append((time.strptime(match.group(1) + match.group(2), "%Y%m%d%H%M%S"), row["name"]))
+    parsed.sort(reverse=True)
+    keep = set()
+    for limit, key in (
+        (daily, lambda value: (value.tm_year, value.tm_yday)),
+        (weekly, lambda value: (value.tm_year, value.tm_yday // 7)),
+        (monthly, lambda value: (value.tm_year, value.tm_mon)),
+    ):
+        groups = []
+        for value, name in parsed:
+            group = key(value)
+            if group not in groups and len(groups) < limit:
+                groups.append(group)
+                keep.add(name)
+    return keep
+
+
+def apply_cloud_retention(store, settings, remote, target):
+    backups = cloud_backup_list(store, remote, target)
+    keep = retention_names(
+        backups, int(settings.get("keep_daily", 14)), int(settings.get("keep_weekly", 8)),
+        int(settings.get("keep_monthly", 12)),
+    )
+    removed = 0
+    for backup in backups:
+        if backup["name"] not in keep:
+            rclone(store, "deletefile", f"{remote}:{target}/{backup['name']}", timeout=120)
+            removed += 1
+    return removed
+
+
 def run_cloud_backup(app, force=False):
     store = app.extensions["albums"]
     settings_path, status_path, _ = cloud_paths(store)
@@ -633,11 +871,13 @@ def run_cloud_backup(app, force=False):
             destination = f"{remote}:{target}/{filename}"
             rclone(store, "copyto", str(path), destination, "--retries", "3", timeout=3600)
             rclone(store, "size", destination, "--json", timeout=120)
-            result.update(success=now, filename=filename)
+            removed = apply_cloud_retention(store, settings, remote, target)
+            result.update(success=now, filename=filename, pruned=removed)
             store.audit("cloud.backup", remote=remote, success=True)
         except (Problem, OSError, zipfile.BadZipFile) as error:
             result["error"] = str(error)
             store.audit("cloud.backup", remote=remote, success=False)
+            send_notification(store, "Cloud-Sicherung fehlgeschlagen", result["error"])
             if force:
                 write_json(status_path, result)
                 raise
@@ -659,9 +899,17 @@ def cloud_backup():
         if not isinstance(enabled, bool):
             raise Problem("Ungültige Einstellung.")
         remote, path = validate_cloud_target(data.get("remote"), data.get("path"))
+        try:
+            retention = {name: int(data.get(name, default)) for name, default in (
+                ("keep_daily", 14), ("keep_weekly", 8), ("keep_monthly", 12)
+            )}
+        except (TypeError, ValueError):
+            raise Problem("Bitte gültige Aufbewahrungswerte eingeben.") from None
+        if any(value < 0 or value > 3650 for value in retention.values()):
+            raise Problem("Die Cloud-Aufbewahrung liegt außerhalb des erlaubten Bereichs.")
         if enabled and not cloud_paths(store)[2].is_file():
             raise Problem("Bitte zuerst eine rclone-Konfiguration hochladen.")
-        write_json(settings_path, {"enabled": enabled, "remote": remote, "path": path})
+        write_json(settings_path, {"enabled": enabled, "remote": remote, "path": path, **retention})
         store.audit("cloud.setting", enabled=enabled, remote=remote)
     elif request.method == "POST":
         result = run_cloud_backup(current_app, force=True)
@@ -670,6 +918,7 @@ def cloud_backup():
     if result["configured"]:
         remotes = rclone(store, "listremotes", timeout=30).stdout.splitlines()
         result["remotes"] = [name.removesuffix(":") for name in remotes]
+        result["remote_type"] = cloud_remote_type(store, result["remote"]) if result["remote"] else ""
     else:
         result["remotes"] = []
     return jsonify(result)
@@ -703,10 +952,140 @@ def cloud_config():
 def cloud_test():
     require_admin()
     data = payload()
-    remote, path = validate_cloud_target(data.get("remote"), data.get("path"))
+    remote, _path = validate_cloud_target(data.get("remote"), data.get("path"))
     rclone(storage(), "lsd", f"{remote}:", "--max-depth", "1", timeout=60)
     storage().audit("cloud.test", remote=remote)
     return jsonify(ok=True)
+
+
+@admin.route("/api/notifications", methods=["GET", "PUT", "POST"])
+def notifications():
+    require_admin()
+    store = storage()
+    settings_path, status_path = notification_paths(store)
+    if request.method == "PUT":
+        data = payload()
+        webhook = str(data.get("webhook_url", "")).strip()[:500]
+        if webhook:
+            parsed = urlsplit(webhook)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+                raise Problem("Bitte eine gültige Webhook-Adresse eingeben.")
+        try:
+            smtp_port = int(data.get("smtp_port", 587))
+            upload_batch = int(data.get("upload_batch", 10))
+        except (TypeError, ValueError):
+            raise Problem("Port oder Upload-Anzahl ist ungültig.") from None
+        if not 1 <= smtp_port <= 65535 or not 1 <= upload_batch <= 1000:
+            raise Problem("Port oder Upload-Anzahl liegt außerhalb des erlaubten Bereichs.")
+        existing = notification_settings(store)
+        password = str(data.get("smtp_password", ""))[:256] or existing.get("smtp_password", "")
+        values = {
+            "enabled": bool(data.get("enabled", False)), "webhook_url": webhook,
+            "email_to": str(data.get("email_to", "")).strip()[:254],
+            "smtp_host": str(data.get("smtp_host", "")).strip()[:253], "smtp_port": smtp_port,
+            "smtp_user": str(data.get("smtp_user", "")).strip()[:254],
+            "smtp_password": password, "smtp_tls": bool(data.get("smtp_tls", True)),
+            "upload_batch": upload_batch,
+        }
+        write_json(settings_path, values)
+        os.chmod(settings_path, 0o600)
+        store.audit("notifications.setting", enabled=values["enabled"], webhook=bool(webhook), email=bool(values["email_to"]))
+    if request.method == "POST":
+        result = deliver_notification(store, "Foto-Upload Test", "Die Admin-Benachrichtigungen funktionieren.")
+        if not result["sent"]:
+            raise Problem(result["error"] or "Es wurde kein Ziel eingerichtet.", 502)
+        return jsonify(ok=True, result=result)
+    return jsonify(settings=notification_settings(store, public=True), status=read_json(status_path) if status_path.exists() else {})
+
+
+def download_cloud_backup(store, name):
+    if not isinstance(name, str) or not CLOUD_BACKUP_RE.fullmatch(name):
+        raise Problem("Ungültiger Sicherungsname.")
+    settings = cloud_settings(store)
+    remote, target = validate_cloud_target(settings["remote"], settings["path"])
+    with tempfile.NamedTemporaryFile(
+        dir=store.root, prefix=".cloud-restore-", suffix=".zip", delete=False
+    ) as handle:
+        path = Path(handle.name)
+    try:
+        rclone(store, "copyto", f"{remote}:{target}/{name}", str(path), "--retries", "3", timeout=3600)
+        return path
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+
+
+@admin.get("/api/cloud/backups")
+def cloud_backups():
+    require_admin()
+    store = storage()
+    settings = cloud_settings(store)
+    remote, target = validate_cloud_target(settings["remote"], settings["path"])
+    return jsonify(backups=cloud_backup_list(store, remote, target))
+
+
+@admin.post("/api/cloud/backups/preview")
+def cloud_backup_preview():
+    require_admin()
+    store = storage()
+    path = download_cloud_backup(store, payload().get("name"))
+    try:
+        result = inspect_backup(path, "")
+    finally:
+        path.unlink(missing_ok=True)
+    store.audit("cloud.restore_preview", files=result["files"], albums=len(result["albums"]))
+    return jsonify(ok=True, preview=result)
+
+
+def apply_restore_archive(store, path):
+    # Keep current administrator credentials, session secret and cloud access.
+    allowed_roots = {".events.json", ".maintenance.json"}
+    rollback = store.root / time.strftime(".restore-rollback-%Y%m%d-%H%M%S.zip")
+    with rollback.open("wb") as output:
+        for part in zip_chunks(backup_entries(store)):
+            output.write(part)
+    restored = 0
+    with pyzipper.AESZipFile(path) as archive:
+        for info in archive.infolist():
+            name = info.filename
+            if info.is_dir() or (name not in allowed_roots and not name.startswith("uploads/")):
+                continue
+            destination = store.root / name
+            current = store.root
+            for part in Path(name).parts[:-1]:
+                current = current / part
+                if current.exists() and current.is_symlink():
+                    raise Problem("Die Wiederherstellung trifft auf einen verknüpften Ordner.", 409)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as output:
+                temporary = Path(output.name)
+                try:
+                    with archive.open(info) as source:
+                        shutil.copyfileobj(source, output, 1024**2)
+                    output.flush()
+                    os.fsync(output.fileno())
+                    os.replace(temporary, destination)
+                    restored += 1
+                finally:
+                    temporary.unlink(missing_ok=True)
+    return restored, rollback.name
+
+
+@admin.post("/api/cloud/backups/restore")
+def cloud_backup_restore():
+    require_admin()
+    data = payload()
+    if data.get("confirmation") != "WIEDERHERSTELLEN":
+        raise Problem("Bitte die Wiederherstellung ausdrücklich bestätigen.")
+    store = storage()
+    path = download_cloud_backup(store, data.get("name"))
+    try:
+        preview_result = inspect_backup(path, "")
+        restored, rollback = apply_restore_archive(store, path)
+    finally:
+        path.unlink(missing_ok=True)
+    store.audit("cloud.restore", files=restored, albums=len(preview_result["albums"]))
+    return jsonify(ok=True, restored=restored, rollback=rollback, restart_required=True)
 
 
 def write_backup_archive(path, entries, password, albums):
@@ -862,11 +1241,10 @@ def encrypted_backup():
     if len(password) < 12 or len(password) > 256:
         raise Problem("Das Sicherungspasswort muss 12 bis 256 Zeichen lang sein.")
     store = storage()
-    handle = tempfile.NamedTemporaryFile(
+    with tempfile.NamedTemporaryFile(
         dir=store.root, prefix=".encrypted-backup-", suffix=".zip", delete=False
-    )
-    path = Path(handle.name)
-    handle.close()
+    ) as handle:
+        path = Path(handle.name)
     try:
         write_backup_archive(
             path, backup_entries(store), password,

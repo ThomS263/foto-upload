@@ -5,9 +5,9 @@ import tempfile
 import time
 import unittest
 import zipfile
-from unittest import mock
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 from urllib.parse import urlsplit
 
 import zxingcpp
@@ -16,8 +16,8 @@ from PIL import Image
 from werkzeug.security import generate_password_hash
 
 from foto_upload import create_app
-from foto_upload.media import CHUNK
 from foto_upload.admin import totp_code
+from foto_upload.media import CHUNK
 
 
 def jpeg():
@@ -373,6 +373,36 @@ class AlbumsTest(unittest.TestCase):
             ):
                 self.assertEqual(archive.read("Lena/" + item["f"]), jpeg())
 
+    def test_duplicate_hint_and_complete_album_export(self):
+        self.admin()
+        folder = self.root / "uploads/ferien"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "eins.jpg").write_bytes(jpeg())
+        (folder / "zwei.jpg").write_bytes(jpeg())
+        (folder / ".meta.jsonl").write_text(
+            json.dumps({"f": "eins.jpg", "n": "Lena"}) + "\n", encoding="utf-8"
+        )
+        (folder / ".gallery.json").write_text(
+            json.dumps({"eins.jpg": {"comments": [{"text": "Schön"}]}}), encoding="utf-8"
+        )
+        thumbs = folder / ".thumbs"
+        thumbs.mkdir(exist_ok=True)
+        (thumbs / "eins.jpg.jpg").write_bytes(jpeg())
+
+        duplicates = self.client.get("/admin/api/events/sommer/duplicates").json
+        self.assertEqual(duplicates["files"], 2)
+        self.assertEqual(duplicates["groups"][0]["files"], ["eins.jpg", "zwei.jpg"])
+        self.assertTrue((folder / "eins.jpg").exists())
+
+        response = self.client.get("/admin/api/events/sommer/export")
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+            self.assertIn("album.json", archive.namelist())
+            self.assertEqual(archive.read("originals/eins.jpg"), jpeg())
+            self.assertIn("metadata.jsonl", archive.namelist())
+            self.assertIn("gallery.json", archive.namelist())
+            self.assertIn("thumbnails/eins.jpg.jpg", archive.namelist())
+
     def test_resume_across_workers_and_final_retry(self):
         first = self.enter()
         second = self.enter(create_app(self.config).test_client())
@@ -594,7 +624,18 @@ class AlbumsTest(unittest.TestCase):
     def test_rclone_cloud_configuration_test_and_backup(self, run, _which):
         from foto_upload.admin import run_cloud_backup
 
-        run.return_value = mock.Mock(stdout="drive:\nsecure:\n", stderr="")
+        def fake_rclone(command, **_kwargs):
+            if "listremotes" in command:
+                output = "drive:\nsecure:\n"
+            elif "dump" in command:
+                output = '{"drive":{"type":"drive"},"secure":{"type":"crypt"}}'
+            elif "lsjson" in command:
+                output = "[]"
+            else:
+                output = "{}"
+            return mock.Mock(stdout=output, stderr="")
+
+        run.side_effect = fake_rclone
         self.admin()
         config = b"[drive]\ntype = drive\ntoken = hidden\n"
         uploaded = self.client.post(

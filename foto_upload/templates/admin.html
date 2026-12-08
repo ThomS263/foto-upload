@@ -76,9 +76,26 @@
     <form id="cloud-settings" class="stacked-form">
       <label>Cloud-Remote<select name="remote" required><option value="">Konfiguration hochladen</option></select></label>
       <label>Zielordner<input name="path" value="Foto-Upload" maxlength="180" required></label>
+      <div class="three-col"><label>Tägliche Stände<input name="keep_daily" type="number" min="0" max="3650" value="14" required></label><label>Wöchentliche Stände<input name="keep_weekly" type="number" min="0" max="520" value="8" required></label><label>Monatliche Stände<input name="keep_monthly" type="number" min="0" max="120" value="12" required></label></div>
       <label class="check"><input name="enabled" type="checkbox">Täglich automatisch in die Cloud sichern</label>
       <div class="actions"><button type="submit">Einstellungen speichern</button><button type="button" id="cloud-test">Verbindung testen</button><button type="button" id="cloud-now">Jetzt sichern</button></div>
       <p role="status" aria-live="polite"></p>
+    </form>
+    <p id="cloud-encryption" role="status"></p>
+    <div class="actions"><button type="button" id="cloud-load-backups">Cloud-Sicherungen anzeigen</button></div>
+    <div id="cloud-backups" class="admin-files"></div><p id="cloud-restore-status" role="status" aria-live="polite"></p>
+  </details>
+  <details class="panel"><summary>Admin-Benachrichtigungen</summary>
+    <p>Benachrichtige über einen Home-Assistant-Webhook, einen normalen Webhook oder E-Mail. Passwörter werden nie angezeigt oder in Backups aufgenommen.</p>
+    <form id="notification-settings" class="stacked-form">
+      <label class="check"><input name="enabled" type="checkbox">Benachrichtigungen aktivieren</label>
+      <label>Webhook- oder Home-Assistant-Adresse<input name="webhook_url" type="url" placeholder="https://…"></label>
+      <label>Nach jeweils wie vielen Uploads melden?<input name="upload_batch" type="number" min="1" max="1000" value="10"></label>
+      <label>E-Mail-Empfänger<input name="email_to" type="email" placeholder="admin@example.org"></label>
+      <div class="two-col"><label>SMTP-Server<input name="smtp_host"></label><label>SMTP-Port<input name="smtp_port" type="number" min="1" max="65535" value="587"></label></div>
+      <label>SMTP-Benutzer<input name="smtp_user"></label><label>SMTP-Passwort<input name="smtp_password" type="password" autocomplete="new-password" placeholder="Leer lassen, um es nicht zu ändern"></label>
+      <label class="check"><input name="smtp_tls" type="checkbox" checked>TLS verwenden</label>
+      <div class="actions"><button type="submit">Speichern</button><button type="button" id="notification-test">Test senden</button></div><p role="status"></p>
     </form>
   </details>
   <details class="panel"><summary>Adminpasswort</summary>
@@ -123,6 +140,8 @@
     <div class="share-links" hidden><a data-share>Gästelink öffnen</a> · <a data-qr>Gäste-QR anzeigen</a></div>
     <details class="media-manager"><summary>Dateien verwalten</summary>
       <p>Gelöschte Dateien bleiben im Papierkorb und können wiederhergestellt werden.</p>
+      <div class="actions"><a class="button" data-album-export>Komplettes Album exportieren</a><button type="button" data-check-duplicates>Duplikate prüfen</button></div>
+      <p data-duplicate-status role="status"></p><ul data-duplicates class="admin-files"></ul>
       <button type="button" data-load-files>Dateien anzeigen</button>
       <p data-files-status role="status"></p><ul data-files class="admin-files"></ul>
       <button type="button" data-load-trash>Papierkorb anzeigen</button>

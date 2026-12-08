@@ -95,6 +95,17 @@ function editor(album, opened) {
       return "";
     });
   };
+  details.querySelector("[data-album-export]").href = url + "/export";
+  details.querySelector("[data-check-duplicates]").onclick = async () => {
+    const status = details.querySelector("[data-duplicate-status]");
+    const list = details.querySelector("[data-duplicates]");
+    status.textContent = "Dateien werden verglichen …"; list.replaceChildren();
+    try {
+      const data = await json(url + "/duplicates");
+      status.textContent = data.groups.length ? `${data.files} Dateien in ${data.groups.length} identischen Gruppen. Es wurde nichts gelöscht.` : "Keine identischen Dateien gefunden.";
+      for (const group of data.groups) list.append(element("li", `${group.files.join(" · ")} (${formatSize(group.size)})`));
+    } catch (error) { status.textContent = error.message; }
+  };
   details.querySelector("[data-load-files]").onclick = async () => {
     const status = details.querySelector("[data-files-status]");
     const list = details.querySelector("[data-files]");
@@ -297,6 +308,10 @@ async function loadCloud() {
     showCloudRemotes(data.remotes, data.remote);
     cloud.elements.path.value = data.path || "Foto-Upload";
     cloud.elements.enabled.checked = data.enabled;
+    cloud.elements.keep_daily.value = data.keep_daily;
+    cloud.elements.keep_weekly.value = data.keep_weekly;
+    cloud.elements.keep_monthly.value = data.keep_monthly;
+    byId("cloud-encryption").textContent = data.remote_type === "crypt" ? "✓ Dieses Remote ist Ende-zu-Ende-verschlüsselt (rclone crypt)." : data.remote ? "Hinweis: Dieses Remote ist kein rclone-crypt-Remote. Der Cloudanbieter kann die Backup-Datei grundsätzlich lesen." : "";
     const state = data.status || {};
     status.textContent = state.success ? "Letzte Cloud-Sicherung: " + new Date(state.success * 1000).toLocaleString() + (state.filename ? " · " + state.filename : "") : data.configured ? "Noch keine Cloud-Sicherung." : "Noch keine rclone-Konfiguration vorhanden.";
     if (state.error) status.textContent += " · Fehler: " + state.error;
@@ -316,10 +331,11 @@ cloudConfig.onsubmit = event => {
 cloud.onsubmit = event => {
   event.preventDefault();
   act(cloud, async () => {
-    await request("/admin/api/cloud", "PUT", {enabled:cloud.elements.enabled.checked, remote:cloud.elements.remote.value, path:cloud.elements.path.value});
+    await request("/admin/api/cloud", "PUT", cloudPayload());
     return "Cloud-Einstellungen gespeichert.";
   });
 };
+function cloudPayload() { return {enabled:cloud.elements.enabled.checked, remote:cloud.elements.remote.value, path:cloud.elements.path.value, keep_daily:Number(cloud.elements.keep_daily.value), keep_weekly:Number(cloud.elements.keep_weekly.value), keep_monthly:Number(cloud.elements.keep_monthly.value)}; }
 byId("cloud-test").onclick = async () => {
   const status = cloud.querySelector("[role=status]");
   try { await request("/admin/api/cloud/test", "POST", {remote:cloud.elements.remote.value, path:cloud.elements.path.value}); status.textContent = "✓ Cloud-Verbindung funktioniert."; }
@@ -328,10 +344,32 @@ byId("cloud-test").onclick = async () => {
 byId("cloud-now").onclick = async () => {
   const status = cloud.querySelector("[role=status]");
   status.textContent = "Cloud-Sicherung läuft …";
-  try { await request("/admin/api/cloud", "PUT", {enabled:cloud.elements.enabled.checked, remote:cloud.elements.remote.value, path:cloud.elements.path.value}); await request("/admin/api/cloud", "POST", {}); await loadCloud(); }
+  try { await request("/admin/api/cloud", "PUT", cloudPayload()); await request("/admin/api/cloud", "POST", {}); await loadCloud(); }
   catch (error) { status.textContent = error.message; }
 };
 loadCloud();
+
+byId("cloud-load-backups").onclick = async () => {
+  const list = byId("cloud-backups"), status = byId("cloud-restore-status");
+  list.replaceChildren(); status.textContent = "Cloud-Sicherungen werden geladen …";
+  try {
+    const data = await json("/admin/api/cloud/backups");
+    status.textContent = data.backups.length ? `${data.backups.length} Sicherungen gefunden.` : "Keine Cloud-Sicherungen gefunden.";
+    for (const backup of data.backups) {
+      const row=element("div"), label=element("span", `${backup.name} · ${formatSize(backup.size)}`), preview=element("button","Prüfen"), restore=element("button","Wiederherstellen");
+      preview.type=restore.type="button";
+      preview.onclick=async()=>{try{const result=await request("/admin/api/cloud/backups/preview","POST",{name:backup.name});status.textContent=`✓ Gültig · ${result.preview.files} Dateien · ${result.preview.albums.length} Alben`;}catch(error){status.textContent=error.message;}};
+      restore.onclick=async()=>{if(!window.confirm("Diese Sicherung nach einer erneuten Prüfung wiederherstellen? Aktuelle Admin- und Cloud-Zugänge bleiben erhalten."))return;const confirmation=window.prompt("Zur Bestätigung WIEDERHERSTELLEN eingeben:");if(confirmation!=="WIEDERHERSTELLEN")return;try{restore.disabled=true;const result=await request("/admin/api/cloud/backups/restore","POST",{name:backup.name,confirmation});status.textContent=`${result.restored} Dateien wiederhergestellt. Bitte Foto-Upload neu starten. Rückfallkopie: ${result.rollback}`;}catch(error){status.textContent=error.message;}finally{restore.disabled=false;}};
+      row.append(label,preview,restore); list.append(row);
+    }
+  } catch (error) { status.textContent=error.message; }
+};
+
+const notifications = byId("notification-settings");
+async function loadNotifications(){try{const data=await json("/admin/api/notifications"),s=data.settings;notifications.elements.enabled.checked=s.enabled;notifications.elements.webhook_url.value=s.webhook_url;notifications.elements.upload_batch.value=s.upload_batch;notifications.elements.email_to.value=s.email_to;notifications.elements.smtp_host.value=s.smtp_host;notifications.elements.smtp_port.value=s.smtp_port;notifications.elements.smtp_user.value=s.smtp_user;notifications.elements.smtp_tls.checked=s.smtp_tls;notifications.querySelector("[role=status]").textContent=data.status.error?"Letzter Fehler: "+data.status.error:"";}catch(error){notifications.querySelector("[role=status]").textContent=error.message;}}
+notifications.onsubmit=event=>{event.preventDefault();act(notifications,async()=>{const f=notifications.elements;await request("/admin/api/notifications","PUT",{enabled:f.enabled.checked,webhook_url:f.webhook_url.value,upload_batch:Number(f.upload_batch.value),email_to:f.email_to.value,smtp_host:f.smtp_host.value,smtp_port:Number(f.smtp_port.value),smtp_user:f.smtp_user.value,smtp_password:f.smtp_password.value,smtp_tls:f.smtp_tls.checked});f.smtp_password.value="";return "Benachrichtigungen gespeichert.";});};
+byId("notification-test").onclick=async()=>{const status=notifications.querySelector("[role=status]");try{await request("/admin/api/notifications","POST",{});status.textContent="✓ Testbenachrichtigung wurde versendet.";}catch(error){status.textContent=error.message;}};
+loadNotifications();
 
 const previewForm = byId("backup-preview");
 previewForm.onsubmit = event => {

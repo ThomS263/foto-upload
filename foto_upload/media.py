@@ -252,7 +252,7 @@ def save_part(body, source, offset, maximum, reserve):
 def publish(folder, job, state):
     target = folder / state["filename"]
     if target.is_file():
-        return
+        return False
     body = job / "body"
     quota = int(state.get("quota_bytes", 0))
     if quota and sum(path.stat().st_size for path in files_in(folder)) + body.stat().st_size > quota:
@@ -276,6 +276,7 @@ def publish(folder, job, state):
         if thumb.is_file():
             os.replace(thumb, folder / ".thumbs" / (target.name + ".jpg"))
         os.replace(body, target)
+    return True
 
 
 def receive(chunked):
@@ -348,7 +349,10 @@ def receive(chunked):
             write_json(state_file, state)
         complete = state["next"] == total
         if complete:
-            publish(folder, job, state)
+            created = publish(folder, job, state)
+            if created:
+                from .admin import record_upload_notification
+                record_upload_notification(store, event.get("title", slug))
         return jsonify(
             ok=True,
             complete=complete,

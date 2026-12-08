@@ -228,6 +228,8 @@ def health():
         usage = shutil.disk_usage(store.root)
         backup_settings = store.root / ".backup-settings.json"
         backup_status = store.root / ".backup-status.json"
+        cloud_settings = store.root / ".cloud-settings.json"
+        cloud_status = store.root / ".cloud-status.json"
         status.update(
             files={slug: sum(1 for _ in files_in(store.folder(event))) for slug, event in active.items()},
             storage={"free": usage.free, "total": usage.total},
@@ -236,6 +238,10 @@ def health():
             backup={
                 "enabled": read_json(backup_settings).get("enabled", False) if backup_settings.exists() else False,
                 **(read_json(backup_status) if backup_status.exists() else {}),
+            },
+            cloud={
+                "enabled": read_json(cloud_settings).get("enabled", False) if cloud_settings.exists() else False,
+                **(read_json(cloud_status) if cloud_status.exists() else {}),
             },
             expired_shares=sum(1 for event in events.values() if event.get("share_expires") and event["share_expires"] <= time.time()),
         )
