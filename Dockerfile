@@ -1,4 +1,4 @@
-FROM python:3.12-slim AS store
+FROM python:3.13-slim AS store
 WORKDIR /app
 COPY requirements.txt .
 RUN apt-get update \
